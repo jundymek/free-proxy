@@ -1,6 +1,6 @@
 # Free-proxy
 
-![Version 1.3.0](https://img.shields.io/badge/Version-1.3.0-blue.svg)
+![Version 1.3.2](https://img.shields.io/badge/Version-1.3.2-blue.svg)
 
 ## Get free working proxies from <https://free-proxy-list.net> and use them in your script
 
@@ -191,6 +191,12 @@ proxy = await AsyncFreeProxy(country_id=['US'], max_concurrent=50).get()
 ## CHANGELOG
 
 ---
+## [1.3.2] - 2026-12-27
+
+- Fixed `FreeProxyException: Unexpected proxy list layout, missing columns: code, https` raised on every call after the source site removed these columns. Country codes are now read from the country flags, and `https=True` selects proxies listed with the `HTTPS` protocol (#66)
+- Proxies listed as `HTTPS` are no longer skipped: the source site now uses this label for most of its HTTP proxies
+- Using `country_id` when the page has no country flags raises `FreeProxyException` instead of silently matching nothing
+
 ## [1.3.1] - 2026-11-18
 
 - Fixed proxy list parsing after the source sites changed their table layout: proxies came back as `ip:port:HTTP`, which made every check fail and `get()` always raise "There are no working proxies", and the `elite`, `anonym` and `https` filters returned nothing. Columns are now looked up by header name, and a layout without the expected columns raises `FreeProxyException` naming the missing columns instead of silently returning bad addresses (#64)
