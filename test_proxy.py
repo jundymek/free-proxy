@@ -26,14 +26,22 @@ def proxy_table(header, rows):
             f'</table></section></body></html>').encode()
 
 
-# Layout used by all source sites since November 2026 (issue #64).
+def country(code, name):
+    '''Country cell: the code is only available as the flag's CSS class.'''
+    return f'<span class="flag flag-{code}"></span>{name}'
+
+
+HEADER = ['IP:Port', 'Protocol', 'Country', 'Anonymity', 'Latency', 'Uptime', 'Score', 'Last Checked']
+
+# Layout used by all source sites since December 2026 (issue #66).
 PROXY_LIST_PAGE = proxy_table(
-    ['IP:Port', 'Protocol', 'Code', 'Country', 'Anonymity', 'Https', 'Last Checked'],
+    HEADER,
     [
-        ['111.111.111.111:8080', 'HTTP', 'CN', 'China', 'Anonymous', 'Yes', '1 min ago'],
-        ['122.122.122.122:3128', 'HTTP', 'NL', 'Netherlands', 'Elite', 'No', '2 mins ago'],
-        ['133.133.133.133:1080', 'SOCKS4', 'US', 'United States', 'Elite', 'Yes', '3 mins ago'],
-        ['144.144.144.144:80', 'HTTP', 'US', 'United States', 'Transparent', 'No', '4 mins ago'],
+        ['111.111.111.111:8080', 'HTTPS', country('cn', 'China'), 'Anonymous', '405 ms', '80%', '87', '1 min ago'],
+        ['122.122.122.122:3128', 'HTTP', country('nl', 'Netherlands'), 'Elite', '944 ms', '98%', '93', '2 mins ago'],
+        ['133.133.133.133:1080', 'SOCKS4', country('us', 'United States'), 'Elite', '185 ms', '96%', '98', '3 mins ago'],
+        ['144.144.144.144:80', 'HTTP', country('us', 'United States'), 'Transparent', '583 ms', '99%', '99', '4 mins ago'],
+        ['166.166.166.166:1080', 'SOCKS5', country('us', 'United States'), 'Elite', '185 ms', '96%', '98', '5 mins ago'],
     ])
 
 # Layout used before November 2026: separate IP and port columns.
@@ -216,7 +224,7 @@ class TestParseProxyList(unittest.TestCase):
 
     def test_socks_proxies_are_skipped(self):
         '''SOCKS proxies cannot be used through an http:// proxy URL.'''
-        socks = [p for p in self.parse() if p.startswith('133.133.133.133')]
+        socks = [p for p in self.parse() if p.endswith(':1080')]
         self.assertEqual([], socks)
 
     def test_anonym_returns_only_anonymous(self):
@@ -234,6 +242,25 @@ class TestParseProxyList(unittest.TestCase):
     def test_country_id_filters_by_code(self):
         self.assertEqual(['144.144.144.144:80'], self.parse(country_id=['US']))
 
+    def test_country_id_accepts_multiple_codes(self):
+        self.assertEqual(['111.111.111.111:8080', '122.122.122.122:3128'],
+                         self.parse(country_id=['CN', 'NL']))
+
+    def test_country_id_without_any_flags_raises(self):
+        '''Losing the flags is a layout change, not "no proxies in that country".'''
+        page = proxy_table(HEADER, [
+            ['111.111.111.111:8080', 'HTTPS', 'China', 'Elite', '405 ms', '80%', '87', '1 min ago']])
+        with self.assertRaisesRegex(FreeProxyException, 'country codes'):
+            FreeProxy(country_id=['CN'])._parse_proxy_list(page)
+        self.assertEqual(['111.111.111.111:8080'], FreeProxy()._parse_proxy_list(page))
+
+    def test_country_id_skips_single_row_without_flag(self):
+        page = proxy_table(HEADER, [
+            ['111.111.111.111:8080', 'HTTPS', 'Unknown', 'Elite', '405 ms', '80%', '87', '1 min ago'],
+            ['122.122.122.122:3128', 'HTTPS', country('nl', 'Netherlands'), 'Elite', '944 ms', '98%', '93', '2 mins ago']])
+        self.assertEqual(['122.122.122.122:3128'],
+                         FreeProxy(country_id=['NL'])._parse_proxy_list(page))
+
     def test_google_is_ignored(self):
         '''The source sites no longer publish the Google column.'''
         self.assertEqual(self.parse(), self.parse(google=True))
@@ -241,10 +268,10 @@ class TestParseProxyList(unittest.TestCase):
 
     def test_reordered_columns_are_matched_by_name(self):
         page = proxy_table(
-            ['Https', 'Anonymity', 'Code', 'Protocol', 'IP:Port'],
-            [['Yes', 'Elite', 'DE', 'HTTP', '155.155.155.155:8080']])
+            ['Anonymity', 'Country', 'Protocol', 'IP:Port'],
+            [['Elite', country('de', 'Germany'), 'HTTPS', '155.155.155.155:8080']])
         self.assertEqual(['155.155.155.155:8080'],
-                         FreeProxy(elite=True, https=True)._parse_proxy_list(page))
+                         FreeProxy(country_id=['DE'], elite=True, https=True)._parse_proxy_list(page))
 
     def test_page_without_proxy_table_returns_empty_list(self):
         '''No table (e.g. a maintenance page) is not a layout change: an empty

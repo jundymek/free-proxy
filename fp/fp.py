@@ -2,6 +2,7 @@
 
 import asyncio
 import random
+import re
 import warnings
 
 import lxml.html as lh
@@ -26,7 +27,10 @@ class FreeProxy:
     '''
 
     # Matched by header name, not position.
-    _REQUIRED_COLUMNS = ('ip:port', 'protocol', 'code', 'anonymity', 'https')
+    _REQUIRED_COLUMNS = ('ip:port', 'protocol', 'anonymity')
+
+    # The country code is only published as the flag's CSS class, e.g. "flag flag-us".
+    _FLAG_CLASS = re.compile(r'(?:^|\s)flag-([a-z]{2})(?=\s|$)')
 
     # Points the deprecation warning at the caller's line.
     _warning_stacklevel = 2
@@ -64,7 +68,8 @@ class FreeProxy:
                 # No table at all (e.g. a maintenance page): let get() fall back.
                 return []
             header =[cell.text_content().strip().lower() for cell in tr_elements[0]]
-            rows = [dict(zip(header, (cell.text_content().strip() for cell in tr)))
+            rows = [dict(zip(header, (cell.text_content().strip() for cell in tr)),
+                         code=self._country_code(tr))
                     for tr in tr_elements[1:] if len(tr) == len(header)]
         except Exception as e:
             raise FreeProxyException('Failed to get list of proxies') from e
@@ -72,7 +77,17 @@ class FreeProxy:
         if missing:
             raise FreeProxyException(
                 f'Unexpected proxy list layout, missing columns: {", ".join(missing)}')
+        if self.country_id and rows and not any(row['code'] for row in rows):
+            raise FreeProxyException(
+                'Unexpected proxy list layout, country codes not found')
         return [row['ip:port'] for row in rows if self._criteria(row)]
+
+    def _country_code(self, tr):
+        for css_class in tr.xpath('.//@class'):
+            match = self._FLAG_CLASS.search(css_class)
+            if match:
+                return match.group(1).upper()
+        return None
 
     def _website(self, repeat):
         if repeat:
@@ -86,12 +101,15 @@ class FreeProxy:
 
     def _criteria(self, row):
         anonymity = row['anonymity'].lower()
+        protocol = row['protocol'].lower()
+        # "HTTPS" marks HTTP proxies that can also tunnel HTTPS traffic.
         # SOCKS proxies don't work through an http:// proxy URL.
-        protocol_criteria = row['protocol'].lower() == 'http'
-        country_criteria = not self.country_id or row['code'] in self.country_id
+        protocol_criteria = protocol in ('http', 'https')
+        country_criteria = not self.country_id or (
+            row['code'] is not None and row['code'] in self.country_id)
         elite_criteria = not self.elite or anonymity == 'elite'
         anonym_criteria = not self.anonym or self.elite or anonymity == 'anonymous'
-        https_criteria = self.schema == 'http' or row['https'].lower() == 'yes'
+        https_criteria = self.schema == 'http' or protocol == 'https'
         return protocol_criteria and country_criteria and elite_criteria and anonym_criteria and https_criteria
 
     def get(self, repeat=False):
